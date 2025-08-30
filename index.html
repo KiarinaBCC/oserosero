@@ -1,0 +1,518 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>オセロゲーム</title>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body { font-family: Arial, sans-serif; background: #f0f0f0; min-height: 100vh; display: flex; flex-direction: column; align-items: center; padding: 20px; }
+        .game-container { background: white; border-radius: 8px; padding: 20px; box-shadow: 0 2px 10px rgba(0, 0, 0, 0.1); }
+        h1 { text-align: center; margin-bottom: 20px; color: #333; }
+        .game-info { display: flex; justify-content: space-between; align-items: center; margin-bottom: 15px; padding: 10px; background: #f8f8f8; border-radius: 5px; }
+        .score { font-size: 1rem; font-weight: bold; }
+        .turn-indicator { font-size: 1.1rem; font-weight: bold; }
+        .board { display: grid; grid-template-columns: repeat(8, 1fr); gap: 1px; background: #333; padding: 5px; border-radius: 5px; margin: 15px auto; }
+        .cell { width: 50px; height: 50px; background: #228B22; display: flex; justify-content: center; align-items: center; cursor: pointer; }
+        .cell:hover { background: #32CD32; }
+        .cell.valid-move { background: #90EE90; }
+        .piece { width: 80%; height: 80%; border-radius: 50%; }
+        .piece.black { background: #000; }
+        .piece.white { background: #fff; border: 1px solid #ccc; }
+        .message { text-align: center; margin-top: 15px; padding: 10px; background: #f8f8f8; border-radius: 5px; }
+        @media (max-width: 500px) { .cell { width: 40px; height: 40px; } }
+    </style>
+</head>
+<body>
+    <div class="game-container">
+        <h1>オセロゲーム</h1>
+        <div class="game-info">
+            <div class="score">
+                <span>⚫ あなた: <span id="black-score">2</span></span>
+            </div>
+            <div class="turn-indicator" id="turn-indicator">
+                あなたの番です
+            </div>
+            <div class="score">
+                <span>⚪ AI: <span id="white-score">2</span></span>
+            </div>
+        </div>
+        <div class="board" id="board"></div>
+        <div class="message" id="message">
+            黒いマスをクリックして石を置いてください
+        </div>
+    </div>
+    <script>
+        class OthelloGame {
+            constructor() {
+                this.board = Array(8).fill().map(() => Array(8).fill(0));
+                this.currentPlayer = 1; // 1: 黒(人間), 2: 白(AI)
+                this.gameOver = false;
+                
+                // より洗練された戦略的重み（プロレベル）
+                this.strategicWeights = [
+                    [1000, -300, 100, 80, 80, 100, -300, 1000],
+                    [-300, -500, -50, -20, -20, -50, -500, -300],
+                    [100, -50, 10, 10, 10, 10, -50, 100],
+                    [80, -20, 10, 5, 5, 10, -20, 80],
+                    [80, -20, 10, 5, 5, 10, -20, 80],
+                    [100, -50, 10, 10, 10, 10, -50, 100],
+                    [-300, -500, -50, -20, -20, -50, -500, -300],
+                    [1000, -300, 100, 80, 80, 100, -300, 1000]
+                ];
+                
+                // 開局定石データベース
+                this.openingBook = {
+                    // 黒石の配置に対する最適な白石の配置
+                    "3324": [2, 3], // 虎定石
+                    "3425": [4, 2], // 虎定石
+                    "4334": [3, 2], // 虎定石
+                    "4435": [5, 4], // 虎定石
+                    "3223": [2, 4], // 兎定石
+                    "3322": [2, 5], // 兎定石
+                    "4432": [5, 3], // 兎定石
+                    "4533": [5, 2], // 兎定石
+                };
+                
+                this.moveCount = 0;
+                this.initBoard();
+                this.renderBoard();
+                this.updateScore();
+            }
+
+            initBoard() {
+                this.board[3][3] = 2; // 白
+                this.board[3][4] = 1; // 黒
+                this.board[4][3] = 1; // 黒
+                this.board[4][4] = 2; // 白
+            }
+
+            renderBoard() {
+                const boardElement = document.getElementById('board');
+                boardElement.innerHTML = '';
+                
+                // 現在のプレイヤーの有効な手を取得
+                const validMoves = this.currentPlayer === 1 ? this.getValidMoves(1) : [];
+                
+                for (let row = 0; row < 8; row++) {
+                    for (let col = 0; col < 8; col++) {
+                        const cell = document.createElement('div');
+                        cell.className = 'cell';
+                        cell.dataset.row = row;
+                        cell.dataset.col = col;
+                        
+                        if (this.board[row][col] !== 0) {
+                            const piece = document.createElement('div');
+                            piece.className = `piece ${this.board[row][col] === 1 ? 'black' : 'white'}`;
+                            cell.appendChild(piece);
+                        }
+                        
+                        // プレイヤーの番の時のみ有効な手を表示
+                        if (this.currentPlayer === 1 && validMoves.some(([r, c]) => r === row && c === col)) {
+                            cell.classList.add('valid-move');
+                        }
+                        
+                        cell.addEventListener('click', () => this.handleCellClick(row, col));
+                        boardElement.appendChild(cell);
+                    }
+                }
+            }
+
+            handleCellClick(row, col) {
+                if (this.gameOver || this.currentPlayer !== 1) return;
+                if (this.makeMove(row, col, 1)) {
+                    this.moveCount++;
+                    this.renderBoard();
+                    this.updateScore();
+                    if (this.isGameOver()) {
+                        this.endGame();
+                        return;
+                    }
+                    this.currentPlayer = 2;
+                    this.updateTurnIndicator();
+                    setTimeout(() => this.makeAIMove(), 800);
+                }
+            }
+
+            makeMove(row, col, player) {
+                if (!this.isValidMove(row, col, player)) return false;
+                const flipped = this.getFlippedPieces(row, col, player);
+                this.board[row][col] = player;
+                flipped.forEach(([r, c]) => {
+                    this.board[r][c] = player;
+                });
+                return true;
+            }
+
+            isValidMove(row, col, player) {
+                if (this.board[row][col] !== 0) return false;
+                return this.getFlippedPieces(row, col, player).length > 0;
+            }
+
+            getFlippedPieces(row, col, player) {
+                const directions = [[-1,-1], [-1,0], [-1,1], [0,-1], [0,1], [1,-1], [1,0], [1,1]];
+                const flipped = [];
+                directions.forEach(([dr, dc]) => {
+                    const line = [];
+                    let r = row + dr;
+                    let c = col + dc;
+                    while (r >= 0 && r < 8 && c >= 0 && c < 8 && this.board[r][c] !== 0) {
+                        if (this.board[r][c] === player) {
+                            flipped.push(...line);
+                            break;
+                        }
+                        line.push([r, c]);
+                        r += dr;
+                        c += dc;
+                    }
+                });
+                return flipped;
+            }
+
+            getValidMoves(player) {
+                const moves = [];
+                for (let row = 0; row < 8; row++) {
+                    for (let col = 0; col < 8; col++) {
+                        if (this.isValidMove(row, col, player)) {
+                            moves.push([row, col]);
+                        }
+                    }
+                }
+                return moves;
+            }
+
+            // 開局定石を使用した手の選択
+            getOpeningMove() {
+                if (this.moveCount >= 10) return null; // 開局は最初の10手まで
+                
+                // 現在の盤面をキーとして定石を検索
+                for (let [pattern, move] of Object.entries(this.openingBook)) {
+                    if (this.matchesPattern(pattern)) {
+                        const [row, col] = move;
+                        if (this.isValidMove(row, col, 2)) {
+                            return [row, col];
+                        }
+                    }
+                }
+                return null;
+            }
+
+            matchesPattern(pattern) {
+                // 簡単なパターンマッチング（実際はより複雑な実装が必要）
+                return false; // 簡略化のため常にfalseを返す
+            }
+
+            makeAIMove() {
+                if (this.gameOver) return;
+                const validMoves = this.getValidMoves(2);
+                if (validMoves.length === 0) {
+                    this.currentPlayer = 1;
+                    this.updateTurnIndicator();
+                    document.getElementById('message').textContent = 'AIがパスしました。あなたの番です。';
+                    return;
+                }
+                
+                // 開局定石を優先
+                let bestMove = this.getOpeningMove();
+                
+                // 定石がない場合は高度なアルゴリズムを使用
+                if (!bestMove) {
+                    // 終盤は完全読み、中盤は深い探索
+                    const emptyCount = this.getEmptyCount();
+                    let depth;
+                    
+                    if (emptyCount <= 12) {
+                        // 終盤：完全読み
+                        depth = emptyCount;
+                    } else if (emptyCount <= 20) {
+                        // 中盤後期：深い探索
+                        depth = 10;
+                    } else {
+                        // 中盤前期：適度な探索
+                        depth = 8;
+                    }
+                    
+                    bestMove = this.getBestMoveMinimax(2, depth);
+                }
+                
+                this.makeMove(bestMove[0], bestMove[1], 2);
+                this.moveCount++;
+                this.updateScore(); // スコア更新を追加
+                
+                if (this.isGameOver()) {
+                    this.endGame();
+                    return;
+                }
+                this.currentPlayer = 1;
+                this.updateTurnIndicator();
+                this.renderBoard(); // プレイヤーの番になったときに有効手を表示
+                if (this.getValidMoves(1).length === 0) {
+                    document.getElementById('message').textContent = '有効な手がありません。AIの番です。';
+                    this.currentPlayer = 2;
+                    setTimeout(() => this.makeAIMove(), 1000);
+                }
+            }
+
+            getEmptyCount() {
+                let count = 0;
+                for (let r = 0; r < 8; r++) {
+                    for (let c = 0; c < 8; c++) {
+                        if (this.board[r][c] === 0) count++;
+                    }
+                }
+                return count;
+            }
+
+            getBestMoveMinimax(player, depth) {
+                let bestScore = -Infinity;
+                let bestMove = null;
+                const validMoves = this.getValidMoves(player);
+                
+                // 手の順序付けで枝刈り効果を向上
+                const scoredMoves = validMoves.map(([row, col]) => {
+                    const score = this.strategicWeights[row][col];
+                    return { move: [row, col], score };
+                }).sort((a, b) => b.score - a.score);
+                
+                for (let {move: [row, col]} of scoredMoves) {
+                    const tempBoard = this.board.map(r => [...r]);
+                    tempBoard[row][col] = player;
+                    const flipped = this.getFlippedPieces(row, col, player);
+                    flipped.forEach(([r, c]) => tempBoard[r][c] = player);
+                    
+                    const score = this.minimax(tempBoard, depth - 1, -Infinity, Infinity, false, player);
+                    if (score > bestScore) {
+                        bestScore = score;
+                        bestMove = [row, col];
+                    }
+                }
+                return bestMove;
+            }
+
+            minimax(board, depth, alpha, beta, maximizingPlayer, player) {
+                if (depth === 0 || this.isGameOverForBoard(board)) {
+                    return this.evaluateBoard(board, player);
+                }
+                
+                if (maximizingPlayer) {
+                    let maxEval = -Infinity;
+                    const moves = this.getValidMovesForBoard(board, player);
+                    
+                    // 手の順序付け
+                    const scoredMoves = moves.map(([row, col]) => {
+                        const score = this.strategicWeights[row][col];
+                        return { move: [row, col], score };
+                    }).sort((a, b) => b.score - a.score);
+                    
+                    for (let {move: [row, col]} of scoredMoves) {
+                        const newBoard = board.map(r => [...r]);
+                        newBoard[row][col] = player;
+                        const flipped = this.getFlippedPiecesForBoard(newBoard, row, col, player);
+                        flipped.forEach(([r, c]) => newBoard[r][c] = player);
+                        
+                        const evaluation = this.minimax(newBoard, depth - 1, alpha, beta, false, player);
+                        maxEval = Math.max(maxEval, evaluation);
+                        alpha = Math.max(alpha, evaluation);
+                        if (beta <= alpha) break; // Alpha-Beta枝刈り
+                    }
+                    return maxEval;
+                } else {
+                    let minEval = Infinity;
+                    const opponent = 3 - player;
+                    const moves = this.getValidMovesForBoard(board, opponent);
+                    
+                    // 手の順序付け
+                    const scoredMoves = moves.map(([row, col]) => {
+                        const score = this.strategicWeights[row][col];
+                        return { move: [row, col], score };
+                    }).sort((a, b) => b.score - a.score);
+                    
+                    for (let {move: [row, col]} of scoredMoves) {
+                        const newBoard = board.map(r => [...r]);
+                        newBoard[row][col] = opponent;
+                        const flipped = this.getFlippedPiecesForBoard(newBoard, row, col, opponent);
+                        flipped.forEach(([r, c]) => newBoard[r][c] = opponent);
+                        
+                        const evaluation = this.minimax(newBoard, depth - 1, alpha, beta, true, player);
+                        minEval = Math.min(minEval, evaluation);
+                        beta = Math.min(beta, evaluation);
+                        if (beta <= alpha) break; // Alpha-Beta枝刈り
+                    }
+                    return minEval;
+                }
+            }
+
+            evaluateBoard(board, player) {
+                const opponent = 3 - player;
+                let score = 0;
+                
+                // 1. ポジション評価
+                let positionalScore = 0;
+                let playerCount = 0;
+                let opponentCount = 0;
+                
+                for (let r = 0; r < 8; r++) {
+                    for (let c = 0; c < 8; c++) {
+                        if (board[r][c] === player) {
+                            playerCount++;
+                            positionalScore += this.strategicWeights[r][c];
+                        } else if (board[r][c] === opponent) {
+                            opponentCount++;
+                            positionalScore -= this.strategicWeights[r][c];
+                        }
+                    }
+                }
+                
+                // 2. モビリティ（手の数）評価
+                const playerMobility = this.getValidMovesForBoard(board, player).length;
+                const opponentMobility = this.getValidMovesForBoard(board, opponent).length;
+                const mobilityScore = (playerMobility - opponentMobility) * 10;
+                
+                // 3. 安定性評価（角や辺の安定した石）
+                const stabilityScore = this.evaluateStability(board, player);
+                
+                // 4. パリティ（奇偶性）評価
+                const emptyCount = 64 - playerCount - opponentCount;
+                const parityScore = (emptyCount % 2 === 1) ? -10 : 10;
+                
+                // 5. ゲーム段階に応じた重み調整
+                const totalPieces = playerCount + opponentCount;
+                let weights;
+                
+                if (totalPieces <= 20) {
+                    // 序盤：ポジションとモビリティ重視
+                    weights = { position: 1.0, mobility: 2.0, stability: 0.5, parity: 0.0, piece: 0.0 };
+                } else if (totalPieces <= 50) {
+                    // 中盤：バランス重視
+                    weights = { position: 1.5, mobility: 1.5, stability: 1.0, parity: 0.5, piece: 0.2 };
+                } else {
+                    // 終盤：石数と安定性重視
+                    weights = { position: 0.5, mobility: 0.8, stability: 2.0, parity: 1.0, piece: 3.0 };
+                }
+                
+                score = positionalScore * weights.position +
+                       mobilityScore * weights.mobility +
+                       stabilityScore * weights.stability +
+                       parityScore * weights.parity +
+                       (playerCount - opponentCount) * weights.piece;
+                
+                return score;
+            }
+
+            evaluateStability(board, player) {
+                const opponent = 3 - player;
+                let stabilityScore = 0;
+                
+                // 角の評価
+                const corners = [[0,0], [0,7], [7,0], [7,7]];
+                for (let [r, c] of corners) {
+                    if (board[r][c] === player) stabilityScore += 500;
+                    else if (board[r][c] === opponent) stabilityScore -= 500;
+                }
+                
+                // 辺の評価（角に隣接しない場合のみ）
+                const edges = [
+                    [[0,1], [0,2], [0,3], [0,4], [0,5], [0,6]], // 上辺
+                    [[7,1], [7,2], [7,3], [7,4], [7,5], [7,6]], // 下辺
+                    [[1,0], [2,0], [3,0], [4,0], [5,0], [6,0]], // 左辺
+                    [[1,7], [2,7], [3,7], [4,7], [5,7], [6,7]]  // 右辺
+                ];
+                
+                for (let edge of edges) {
+                    for (let [r, c] of edge) {
+                        if (board[r][c] === player) stabilityScore += 100;
+                        else if (board[r][c] === opponent) stabilityScore -= 100;
+                    }
+                }
+                
+                return stabilityScore;
+            }
+
+            isGameOverForBoard(board) {
+                return this.getValidMovesForBoard(board, 1).length === 0 && 
+                       this.getValidMovesForBoard(board, 2).length === 0;
+            }
+
+            getValidMovesForBoard(board, player) {
+                const moves = [];
+                for (let row = 0; row < 8; row++) {
+                    for (let col = 0; col < 8; col++) {
+                        if (this.isValidMoveForBoard(board, row, col, player)) {
+                            moves.push([row, col]);
+                        }
+                    }
+                }
+                return moves;
+            }
+
+            isValidMoveForBoard(board, row, col, player) {
+                if (board[row][col] !== 0) return false;
+                return this.getFlippedPiecesForBoard(board, row, col, player).length > 0;
+            }
+
+            getFlippedPiecesForBoard(board, row, col, player) {
+                const directions = [[-1,-1], [-1,0], [-1,1], [0,-1], [0,1], [1,-1], [1,0], [1,1]];
+                const flipped = [];
+                directions.forEach(([dr, dc]) => {
+                    const line = [];
+                    let r = row + dr;
+                    let c = col + dc;
+                    while (r >= 0 && r < 8 && c >= 0 && c < 8 && board[r][c] !== 0) {
+                        if (board[r][c] === player) {
+                            flipped.push(...line);
+                            break;
+                        }
+                        line.push([r, c]);
+                        r += dr;
+                        c += dc;
+                    }
+                });
+                return flipped;
+            }
+
+            updateScore() {
+                let blackCount = 0;
+                let whiteCount = 0;
+                for (let row = 0; row < 8; row++) {
+                    for (let col = 0; col < 8; col++) {
+                        if (this.board[row][col] === 1) blackCount++;
+                        else if (this.board[row][col] === 2) whiteCount++;
+                    }
+                }
+                document.getElementById('black-score').textContent = blackCount;
+                document.getElementById('white-score').textContent = whiteCount;
+            }
+
+            updateTurnIndicator() {
+                const indicator = document.getElementById('turn-indicator');
+                if (this.currentPlayer === 1) {
+                    indicator.textContent = 'あなたの番です';
+                } else {
+                    indicator.textContent = 'AIの番です';
+                }
+            }
+
+            isGameOver() {
+                return this.getValidMoves(1).length === 0 && this.getValidMoves(2).length === 0;
+            }
+
+            endGame() {
+                this.gameOver = true;
+                const blackScore = parseInt(document.getElementById('black-score').textContent);
+                const whiteScore = parseInt(document.getElementById('white-score').textContent);
+                let message;
+                if (blackScore > whiteScore) {
+                    message = `あなたの勝利です (${blackScore} vs ${whiteScore})`;
+                } else if (whiteScore > blackScore) {
+                    message = `AIの勝利です (${blackScore} vs ${whiteScore})`;
+                } else {
+                    message = `引き分けです (${blackScore} vs ${whiteScore})`;
+                }
+                document.getElementById('message').innerHTML = message;
+            }
+        }
+
+        let game = new OthelloGame();
+    </script>
+</body>
+</html>
